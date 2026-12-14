@@ -8,29 +8,32 @@ import {
   roundMoney,
   sanitizeSpreadsheetText,
 } from '../utils/formatters.ts';
+import { resolveWritableDataDir } from './storagePaths.ts';
 
 const ROOT_FOLDER_NAME = 'chittamma ricemill';
 
 /**
  * Resolve the base directory for automatic server-side daily CSV folders.
  * - If EXPORT_BASE_DIR is explicitly configured, uses <EXPORT_BASE_DIR>/chittamma ricemill.
- * - Else if running on a local desktop with ~/Desktop present, uses ~/Desktop/chittamma ricemill.
- * - Otherwise uses ./data/chittamma ricemill inside the app workspace.
+ * - Else if running on a local desktop with ~/Desktop present (and not Vercel), uses ~/Desktop/chittamma ricemill.
+ * - Otherwise uses the writable app data directory (/tmp on Vercel, ./data locally).
  */
 export function resolveServerExportRoot(): string {
   const envDir = process.env.EXPORT_BASE_DIR?.trim();
   if (envDir) {
     return path.resolve(envDir, ROOT_FOLDER_NAME);
   }
-  try {
-    const desktopDir = path.join(os.homedir(), 'Desktop');
-    if (fs.existsSync(desktopDir) && fs.statSync(desktopDir).isDirectory()) {
-      return path.resolve(desktopDir, ROOT_FOLDER_NAME);
+  if (!process.env.VERCEL && !process.env.AWS_LAMBDA_FUNCTION_NAME) {
+    try {
+      const desktopDir = path.join(os.homedir(), 'Desktop');
+      if (fs.existsSync(desktopDir) && fs.statSync(desktopDir).isDirectory()) {
+        return path.resolve(desktopDir, ROOT_FOLDER_NAME);
+      }
+    } catch {
+      // Fallback to writable data directory
     }
-  } catch {
-    // Fallback to project data directory
   }
-  return path.resolve(process.cwd(), 'data', ROOT_FOLDER_NAME);
+  return path.resolve(resolveWritableDataDir(), ROOT_FOLDER_NAME);
 }
 
 function escapeCsvCell(value: string | number): string {

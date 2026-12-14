@@ -37,6 +37,7 @@ import {
   writeDailyCsvFileToDisk,
 } from './dailyCsvStore.ts';
 import { buildCsvString, buildExcelWorkbookBuffer, type MillDataset } from './excelBuilder.ts';
+import { resolveWritableDataDir } from './storagePaths.ts';
 
 export interface MillRepository {
   getStorageInfo(): {
@@ -497,7 +498,7 @@ function computeDashboard(
  * 3. <ExportRoot>/chittamma ricemill/<YYYY>/<MonthName>/<YYYY-MM-DD_DayName>.csv
  */
 class LocalWorkbookRepository implements MillRepository {
-  private readonly dataDir = path.resolve(process.cwd(), 'data');
+  private readonly dataDir = resolveWritableDataDir();
   private readonly storePath = path.resolve(this.dataDir, 'mill_ledger.json');
   private readonly workbookPath = path.resolve(this.dataDir, 'chittamma_rice_industries.xlsx');
   private writeQueue: Promise<void> = Promise.resolve();

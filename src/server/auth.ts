@@ -2,8 +2,9 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { NextFunction, Request, Response } from 'express';
+import { resolveWritableDataDir } from './storagePaths.ts';
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
+const DATA_DIR = resolveWritableDataDir();
 const AUTH_FILE = path.resolve(DATA_DIR, 'admin_auth.json');
 
 interface StoredAdminHash {
@@ -12,18 +13,20 @@ interface StoredAdminHash {
   updatedAt: string;
 }
 
-interface SessionRecord {
+interface SignedSessionPayload {
   role: 'admin';
-  createdAt: number;
-  expiresAt: number;
+  iat: number;
+  exp: number;
+  jti: string;
 }
 
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
 const MAX_FAILED_ATTEMPTS = 10;
 const LOCKOUT_WINDOW_MS = 15 * 60 * 1000; // 15 minutes
 
-const activeSessions = new Map<string, SessionRecord>();
+const revokedTokens = new Map<string, number>();
 const loginAttempts = new Map<string, { count: number; resetAt: number }>();
+let fallbackEphemeralSecret: string | null = null;
 
 function ensureDataDir(): void {
   if (!fs.existsSync(DATA_DIR)) {
@@ -52,6 +55,26 @@ function writeStoredHash(record: StoredAdminHash): void {
     throw new Error('Invalid auth storage path');
   }
   fs.writeFileSync(resolved, JSON.stringify(record, null, 2), { mode: 0o600 });
+}
+
+function getSigningSecret(): string {
+  const explicit = process.env.ADMIN_SESSION_SECRET?.trim();
+  if (explicit) return explicit;
+
+  const envPwd = process.env.ADMIN_PASSWORD?.trim();
+  if (envPwd) {
+    return crypto.createHash('sha256').update(`chittamma-session:${envPwd}`).digest('hex');
+  }
+
+  const stored = readStoredHash();
+  if (stored?.hash) {
+    return crypto.createHash('sha256').update(`chittamma-session:${stored.hash}`).digest('hex');
+  }
+
+  if (!fallbackEphemeralSecret) {
+    fallbackEphemeralSecret = crypto.randomBytes(32).toString('hex');
+  }
+  return fallbackEphemeralSecret;
 }
 
 function hashPassword(password: string, salt?: string): { salt: string; hash: string } {
@@ -114,7 +137,6 @@ export function updateClaimedAdminPassword(
 export function verifyAdminPassword(password: string): boolean {
   if (typeof password !== 'string' || password.length === 0) return false;
 
-  // Configured process.env.ADMIN_PASSWORD always takes precedence.
   if (isEnvAdminPasswordActive()) {
     return safeCompareStrings(password, process.env.ADMIN_PASSWORD!.trim());
   }
@@ -155,27 +177,33 @@ export function clearFailedLogins(ip: string): void {
   loginAttempts.delete(ip);
 }
 
+/**
+ * Stateless HMAC-SHA256 signed Owner session token so auth stays valid
+ * across both long-running Node servers and Vercel serverless instances.
+ */
 export function createAdminSession(): string {
   const now = Date.now();
-  // Prune expired sessions periodically
-  for (const [tok, sess] of activeSessions.entries()) {
-    if (sess.expiresAt <= now) {
-      activeSessions.delete(tok);
-    }
-  }
-  const token = crypto.randomBytes(32).toString('hex');
-  activeSessions.set(token, {
+  const payload: SignedSessionPayload = {
     role: 'admin',
-    createdAt: now,
-    expiresAt: now + SESSION_TTL_MS,
-  });
-  return token;
+    iat: now,
+    exp: now + SESSION_TTL_MS,
+    jti: crypto.randomBytes(12).toString('hex'),
+  };
+  const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', getSigningSecret())
+    .update(encoded)
+    .digest('base64url');
+  return `${encoded}.${sig}`;
 }
 
 export function revokeSession(token: string | null): void {
-  if (token) {
-    activeSessions.delete(token);
+  if (!token) return;
+  const now = Date.now();
+  for (const [tok, exp] of revokedTokens.entries()) {
+    if (exp <= now) revokedTokens.delete(tok);
   }
+  revokedTokens.set(token, now + SESSION_TTL_MS);
 }
 
 export function extractBearerToken(req: Request): string | null {
@@ -188,13 +216,32 @@ export function extractBearerToken(req: Request): string | null {
 export function isRequestAdmin(req: Request): boolean {
   const token = extractBearerToken(req);
   if (!token) return false;
-  const session = activeSessions.get(token);
-  if (!session) return false;
-  if (session.expiresAt <= Date.now()) {
-    activeSessions.delete(token);
+  if (revokedTokens.has(token)) return false;
+
+  const dotIdx = token.indexOf('.');
+  if (dotIdx <= 0 || dotIdx === token.length - 1) return false;
+
+  const encoded = token.slice(0, dotIdx);
+  const providedSig = token.slice(dotIdx + 1);
+  const expectedSig = crypto
+    .createHmac('sha256', getSigningSecret())
+    .update(encoded)
+    .digest('base64url');
+
+  if (!safeCompareStrings(providedSig, expectedSig)) {
     return false;
   }
-  return session.role === 'admin';
+
+  try {
+    const parsed = JSON.parse(
+      Buffer.from(encoded, 'base64url').toString('utf8')
+    ) as SignedSessionPayload;
+    if (parsed.role !== 'admin') return false;
+    if (typeof parsed.exp !== 'number' || parsed.exp <= Date.now()) return false;
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function requireAdmin(req: Request, res: Response, next: NextFunction): void {
