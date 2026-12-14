@@ -1,0 +1,46 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-display: 'Plus Jakarta Sans', 'Noto Sans Telugu', system-ui, sans-serif;
+    --font-sans: 'DM Sans', 'Noto Sans Telugu', system-ui, sans-serif;
+    --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    background-color: #ECE8DD;
+    color: #18221C;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+  }
+
+  .font-mono-nums {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@layer utilities {
+  .pb-safe {
+    padding-bottom: max(env(safe-area-inset-bottom), 0.25rem);
+  }
+
+  .mill-card {
+    background-color: #FFFFFF;
+    border: 1px solid #D7D1C2;
+    box-shadow: 0 2px 8px -2px rgba(18, 59, 38, 0.07), 0 1px 2px 0 rgba(18, 59, 38, 0.04);
+  }
+
+  .receipt-sheet {
+    background-color: #FFFDF6;
+    border: 1px solid #CFC7B4;
+    box-shadow: 0 10px 24px -10px rgba(18, 59, 38, 0.18), 0 2px 6px -1px rgba(18, 59, 38, 0.08);
+  }
+}

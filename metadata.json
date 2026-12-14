@@ -1,0 +1,6 @@
+{
+  "name": "Chittamma Rice Industries — Billing",
+  "description": "Simple mobile-first Telugu and English rice mill billing, customer ledger, and Excel export app for Chittamma Rice Industries, Chintada.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
